@@ -1,0 +1,430 @@
+/* ledgerlint report viewer — plain CSS, no external resources. */
+
+:root {
+  --text: #1a1a1a;
+  --muted: #4a4a4a;
+  --bg: #ffffff;
+  --panel: #f4f5f7;
+  --border: #8a8f98;
+  --accent: #0b4f9c;
+  --focus: #b35c00;
+  --error-bg: #fdecea;
+  --error-text: #8a1c12;
+  --warn-bg: #fff4d6;
+  --warn-text: #6b4800;
+  --banner-bg: #fff4d6;
+  --banner-border: #8a6100;
+  --bar-precision: #0b4f9c;
+  --bar-recall: #1d6b38;
+  --bar-f1: #6a3d9a;
+  --bar-fpr: #9c2b0b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.site-header,
+main,
+.site-footer {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+h1 {
+  font-size: 1.5rem;
+  margin: 1rem 0 0.5rem;
+}
+
+h2 {
+  font-size: 1.25rem;
+  margin: 1.25rem 0 0.5rem;
+}
+
+h3 {
+  font-size: 1.05rem;
+  margin: 1rem 0 0.4rem;
+}
+
+h4 {
+  font-size: 0.95rem;
+  margin: 0.75rem 0 0.3rem;
+}
+
+code,
+pre {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  font-size: 0.9em;
+}
+
+.banner {
+  margin: 0 0 1rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--banner-bg);
+  border: 2px solid var(--banner-border);
+  border-radius: 4px;
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+button,
+select,
+input[type="search"] {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.3rem 0.6rem;
+}
+
+button {
+  cursor: pointer;
+  background: var(--panel);
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  color: #6b6b6b;
+  cursor: not-allowed;
+}
+
+.drop-zone {
+  border: 2px dashed var(--border);
+  border-radius: 6px;
+  padding: 0.8rem 1rem;
+  background: var(--panel);
+}
+
+.drop-zone.dragging {
+  border-color: var(--accent);
+  background: #e6eefa;
+}
+
+.file-label {
+  font-weight: 600;
+  margin-right: 0.5rem;
+}
+
+.hint {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+}
+
+.messages .error {
+  margin: 0.6rem 0 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--error-bg);
+  color: var(--error-text);
+  border-left: 4px solid var(--error-text);
+  border-radius: 3px;
+  overflow-wrap: anywhere;
+}
+
+.loaded-list {
+  margin: 0.6rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.views {
+  display: flex;
+  gap: 0.4rem;
+  margin: 1.25rem 0 0;
+  border-bottom: 2px solid var(--border);
+  padding-bottom: 0.4rem;
+}
+
+.views button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.empty {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.15rem 1rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.meta dt {
+  font-weight: 600;
+}
+
+.meta dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.field label {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.count {
+  font-weight: 600;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.25rem 0;
+}
+
+caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 0.25rem 0;
+  caption-side: top;
+}
+
+th,
+td {
+  border: 1px solid #c4c7cc;
+  padding: 0.3rem 0.5rem;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+thead th {
+  background: var(--panel);
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+tbody th {
+  font-weight: normal;
+}
+
+td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+td.na {
+  color: var(--muted);
+  font-style: italic;
+}
+
+tr.overall th,
+tr.overall td {
+  font-weight: 600;
+  background: var(--panel);
+}
+
+.sev {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border-radius: 3px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.sev-error {
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+
+.sev-warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.sev-other {
+  background: var(--panel);
+}
+
+.link-button {
+  padding: 0.1rem 0.4rem;
+}
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.4rem 0 1rem;
+}
+
+.pager-status {
+  font-variant-numeric: tabular-nums;
+}
+
+.changes {
+  margin: 0;
+  padding-left: 1rem;
+}
+
+.changes.compact {
+  font-size: 0.9rem;
+}
+
+.before {
+  color: var(--error-text);
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.after {
+  color: #1d5c30;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.chart-figure {
+  margin: 1rem 0;
+}
+
+.chart-figure figcaption {
+  color: var(--muted);
+}
+
+#eval-chart {
+  overflow-x: auto;
+}
+
+svg.chart {
+  max-width: 100%;
+  height: auto;
+  font-family: system-ui, "Segoe UI", sans-serif;
+}
+
+svg.chart text {
+  fill: var(--text);
+  font-size: 12px;
+}
+
+svg.chart .group-label {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+svg.chart .axis {
+  fill: var(--muted);
+}
+
+svg.chart .grid {
+  stroke: #d0d3d8;
+  stroke-width: 1;
+}
+
+svg.chart .bar-precision {
+  fill: var(--bar-precision);
+}
+
+svg.chart .bar-recall {
+  fill: var(--bar-recall);
+}
+
+svg.chart .bar-f1 {
+  fill: var(--bar-f1);
+}
+
+svg.chart .bar-fpr {
+  fill: var(--bar-fpr);
+}
+
+svg.chart .zero-tick {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+
+svg.chart .bar-na {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+svg.chart .na-label,
+svg.chart .value.na {
+  fill: var(--muted);
+  font-style: italic;
+}
+
+.evidence-panel {
+  position: fixed;
+  right: 1rem;
+  top: 1rem;
+  bottom: 1rem;
+  width: min(560px, calc(100vw - 2rem));
+  overflow-y: auto;
+  background: var(--bg);
+  border: 2px solid var(--accent);
+  border-radius: 6px;
+  padding: 0.5rem 1rem 1rem;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+  z-index: 10;
+}
+
+.evidence-panel[hidden] {
+  display: none;
+}
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+pre.json {
+  background: var(--panel);
+  border: 1px solid #c4c7cc;
+  border-radius: 4px;
+  padding: 0.5rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.25rem 0;
+}
+
+.pair {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.site-footer {
+  color: var(--muted);
+  margin-top: 2rem;
+  padding-bottom: 1rem;
+}

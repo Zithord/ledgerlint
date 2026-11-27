@@ -1,0 +1,43 @@
+version: 1
+rules:
+  - id: UNBALANCED_ENTRY
+    error_code: E01
+    enabled: true
+    severity: error
+    params: {}
+  - id: TAX_MISCALC
+    error_code: E02
+    enabled: true
+    severity: error
+    params:
+      tolerance_fen: 1
+      rounding_mode: half_up
+  - id: DUPLICATE_INVOICE
+    error_code: E03
+    enabled: true
+    severity: error
+    params: {}
+  - id: DATE_OUT_OF_PERIOD
+    error_code: E04
+    enabled: true
+    severity: error
+    params: {}
+  - id: ACCOUNT_DIRECTION
+    error_code: E05
+    enabled: true
+    severity: error
+    params: {}
+  # Opt in when the batch has enough relevant history to review warnings.
+  - id: REPEATED_ENTRY
+    error_code: E06
+    enabled: false
+    severity: warn
+    params:
+      window_days: 31  # inclusive; 0 compares same-day vouchers only
+  - id: AMOUNT_OUTLIER
+    error_code: E07
+    enabled: false
+    severity: warn
+    params:
+      k: 2  # positive integer multiplier in [Q1 - k*IQR, Q3 + k*IQR]
+      min_history: 8  # minimum matching postings from strictly earlier dates

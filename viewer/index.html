@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'">
+    <title>ledgerlint report viewer</title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <h1>ledgerlint report viewer</h1>
+      <p id="advisory-banner" class="banner" role="note">
+        <strong>Advisory only — this viewer does not modify books.</strong>
+        It only reads JSON files produced by the ledgerlint CLI on this computer.
+        Nothing is uploaded, edited, corrected, or posted.
+      </p>
+    </header>
+
+    <main>
+      <section id="load" aria-labelledby="load-heading">
+        <h2 id="load-heading">Load report files</h2>
+        <div id="drop-zone" class="drop-zone">
+          <label for="file-input" class="file-label">Choose JSON files</label>
+          <input id="file-input" type="file" accept=".json,application/json" multiple>
+          <p class="hint">
+            Or drag and drop files anywhere on this page. Accepted: the output of
+            <code>ledgerlint run --json</code>, <code>ledgerlint eval --json</code>, and
+            <code>ledgerlint diff --json</code>. The kind of each file is detected automatically.
+          </p>
+        </div>
+        <div id="messages" class="messages" role="alert"></div>
+        <ul id="loaded-list" class="loaded-list" aria-live="polite" aria-label="Loaded files"></ul>
+      </section>
+
+      <nav class="views" aria-label="Views">
+        <button id="tab-findings" type="button" aria-controls="view-findings" aria-pressed="true">Findings</button>
+        <button id="tab-eval" type="button" aria-controls="view-eval" aria-pressed="false">Evaluation</button>
+        <button id="tab-diff" type="button" aria-controls="view-diff" aria-pressed="false">Run diff</button>
+      </nav>
+
+      <section id="view-findings" class="view" aria-labelledby="findings-heading">
+        <h2 id="findings-heading">Findings</h2>
+        <p id="findings-empty" class="empty">No run loaded. Load a file produced by <code>ledgerlint run --json</code>.</p>
+        <div id="findings-content" hidden>
+          <dl id="run-meta" class="meta"></dl>
+          <form id="findings-filters" class="filters" role="search" aria-label="Filter findings">
+            <div class="field">
+              <label for="filter-code">Error code</label>
+              <select id="filter-code"><option value="">All codes</option></select>
+            </div>
+            <div class="field">
+              <label for="filter-severity">Severity</label>
+              <select id="filter-severity"><option value="">All severities</option></select>
+            </div>
+            <div class="field">
+              <label for="filter-voucher">Voucher ID contains</label>
+              <input id="filter-voucher" type="search" autocomplete="off" spellcheck="false">
+            </div>
+            <button id="filter-reset" type="button">Clear filters</button>
+          </form>
+          <p id="findings-count" class="count" aria-live="polite"></p>
+          <div id="findings-table"></div>
+        </div>
+      </section>
+
+      <section id="view-eval" class="view" aria-labelledby="eval-heading" hidden>
+        <h2 id="eval-heading">Evaluation</h2>
+        <p id="eval-empty" class="empty">No evaluation loaded. Load a file produced by <code>ledgerlint eval --json</code>.</p>
+        <div id="eval-content" hidden>
+          <dl id="eval-meta" class="meta"></dl>
+          <div class="table-wrap">
+            <table id="eval-table">
+              <caption>Metrics per error code (n/a means the denominator is zero)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Error code</th>
+                  <th scope="col">TP</th>
+                  <th scope="col">FP</th>
+                  <th scope="col">FN</th>
+                  <th scope="col">Precision</th>
+                  <th scope="col">Recall</th>
+                  <th scope="col">F1</th>
+                  <th scope="col">FP rate</th>
+                </tr>
+              </thead>
+              <tbody id="eval-tbody"></tbody>
+              <tfoot id="eval-tfoot"></tfoot>
+            </table>
+          </div>
+          <figure class="chart-figure">
+            <div id="eval-chart"></div>
+            <figcaption>
+              Bars show each metric on a 0–1 scale. A dashed, empty outline marked “n/a” means no value
+              (zero denominator); it is not a zero.
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="view-diff" class="view" aria-labelledby="diff-heading" hidden>
+        <h2 id="diff-heading">Run diff</h2>
+        <p id="diff-empty" class="empty">No diff loaded. Load a file produced by <code>ledgerlint diff --json</code>.</p>
+        <div id="diff-content" hidden>
+          <dl id="diff-meta" class="meta"></dl>
+          <p id="diff-summary" class="count"></p>
+          <section aria-labelledby="diff-added-heading">
+            <h3 id="diff-added-heading">Added <span id="diff-added-count"></span></h3>
+            <div id="diff-added"></div>
+          </section>
+          <section aria-labelledby="diff-removed-heading">
+            <h3 id="diff-removed-heading">Removed <span id="diff-removed-count"></span></h3>
+            <div id="diff-removed"></div>
+          </section>
+          <section aria-labelledby="diff-changed_severity-heading">
+            <h3 id="diff-changed_severity-heading">Changed severity <span id="diff-changed_severity-count"></span></h3>
+            <div id="diff-changed_severity"></div>
+          </section>
+          <section aria-labelledby="diff-changed_details-heading">
+            <h3 id="diff-changed_details-heading">Changed details <span id="diff-changed_details-count"></span></h3>
+            <div id="diff-changed_details"></div>
+          </section>
+        </div>
+      </section>
+
+      <aside id="evidence-panel" class="evidence-panel" aria-labelledby="evidence-title" hidden>
+        <div class="panel-head">
+          <h3 id="evidence-title" tabindex="-1">Evidence</h3>
+          <button id="evidence-close" type="button">Close (Esc)</button>
+        </div>
+        <div id="evidence-body"></div>
+      </aside>
+    </main>
+
+    <footer class="site-footer">
+      <p>Read-only viewer. Works offline; it makes no network requests.</p>
+    </footer>
+    <script src="app.js"></script>
+  </body>
+</html>
