@@ -27,10 +27,13 @@ Pack version: `1`.
   present and cannot be disabled.
 - **E02 (tax):** compares declared tax with an integer-fen, half-up
   calculation, allowing the configured tolerance. It needs both tax fields
-  and a recognized VAT account. For output VAT (`222102`), the base is the
-  sum of credits to revenue accounts in the chart. For input VAT (`222101`),
-  the base is the sum of debits other than input VAT lines. If both VAT
-  accounts occur, the output calculation takes precedence. Evidence includes
+  and a recognized VAT account. For output VAT (`222102`), only credits to
+  revenue accounts in the shipped chart count toward the base; accounts
+  outside that chart never count toward the output VAT base. For input VAT
+  (`222101`), every debit other than a `222101` posting counts toward the
+  taxable base, so combining a purchase with an unrelated debit (for example,
+  a bank fee) can cause the voucher to be flagged. If both VAT accounts occur,
+  the output calculation takes precedence. Evidence includes
   the base account codes, total base in fen, and tax amounts compared. Rates
   are synthetic configuration; this check does not validate statutory rates
   or compare calculated tax with the VAT posting itself.

@@ -48,4 +48,4 @@ warn_unused_ignores = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=ledgerlint --cov-report=term-missing --cov-fail-under=85"
+addopts = "--cov=ledgerlint --cov-branch --cov-report=term-missing --cov-fail-under=85"

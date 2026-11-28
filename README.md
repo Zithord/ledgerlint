@@ -11,6 +11,7 @@ modifies, posts, or corrects books. This is not tax or accounting advice.
 ## 30-second quickstart
 
 From the root of a fresh clone, use Python 3.11 or 3.12 on your PATH.
+Python 3.11 and 3.12 are tested in CI; newer versions such as 3.13 and 3.14 are not tested.
 The verified install path is pip in a virtual environment; uv is optional
 and is not needed. Only installation may need network access.
 
@@ -147,6 +148,7 @@ and load JSON from `viewer/sample/`; see the [viewer guide](docs/viewer.md).
 
 - **Synthetic data only.** Tax rates and the chart of accounts are synthetic
   configuration. Results do not claim real-world accuracy.
+- E02 only checks the voucher header tax_amount against the computed value; it does not compare the VAT posting lines (222101/222102) to tax_amount.
 - E06/E07 check eligible bank and VAT lines too. At the default E07 threshold,
   VAT lines accounted for most clean E07 false positives in the
   [no-injection benchmark](docs/benchmark.md). The hard-negative fixture
@@ -159,9 +161,9 @@ and load JSON from `viewer/sample/`; see the [viewer guide](docs/viewer.md).
   positives and 6 false positives. `DeepSeekProvider` reads
   `DEEPSEEK_API_KEY` only from the environment; one transport or envelope
   failure aborts a real-provider pass. The demo never calls a provider.
-- The snapshot store has no `step_outputs` table.
 
-See the [architecture notes](docs/architecture.md) for more detail.
+The snapshot store keeps two tables, `runs` and `findings`. See the
+[architecture notes](docs/architecture.md) for more detail.
 
 ## Development checks
 
