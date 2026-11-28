@@ -15,6 +15,7 @@ from ledgerlint.rules.history import (
     RepeatParams,
     _amount_outliers,
     _Hit,
+    _PostingHistory,
     _repeated_entries,
 )
 
@@ -44,8 +45,18 @@ class _BuiltinRule:
     check: Callable[[Sequence[Voucher], RuleParams], Iterator[_Hit]]
 
 
+@dataclass(frozen=True, slots=True)
+class _HistoryRule:
+    error_code: str
+    params_type: type[RuleParams]
+    check: Callable[[_PostingHistory, RuleParams], Iterator[_Hit]]
+
+
 def _balance(vouchers: Sequence[Voucher], params: RuleParams) -> Iterator[_Hit]:
     for voucher in vouchers:
+        if not voucher.lines:
+            yield _Hit(voucher.voucher_id, "Voucher has no lines.", {"line_count": 0})
+            continue
         debits = sum(line.amount for line in voucher.lines if line.direction == "D")
         credits = sum(line.amount for line in voucher.lines if line.direction == "C")
         if debits != credits:
@@ -69,17 +80,25 @@ def _tax(vouchers: Sequence[Voucher], params: RuleParams) -> Iterator[_Hit]:
 
         account_codes = {line.account_code for line in voucher.lines}
         if "222102" in account_codes:
-            vat_code, base_code, direction = "222102", "6001", "C"
+            vat_code, direction = "222102", "C"
+            base_lines = [
+                line
+                for line in voucher.lines
+                if line.direction == direction
+                and (account := get_account(line.account_code)) is not None
+                and account.type == "revenue"
+            ]
         elif "222101" in account_codes:
-            vat_code, base_code, direction = "222101", "1405", "D"
+            vat_code, direction = "222101", "D"
+            base_lines = [
+                line
+                for line in voucher.lines
+                if line.direction == direction and line.account_code != vat_code
+            ]
         else:
             continue
 
-        base_fen = sum(
-            line.amount
-            for line in voucher.lines
-            if line.account_code == base_code and line.direction == direction
-        )
+        base_fen = sum(line.amount for line in base_lines)
         expected = (base_fen * rate + 5_000) // 10_000
         difference = actual - expected
         if abs(difference) > params.tolerance_fen:
@@ -88,7 +107,9 @@ def _tax(vouchers: Sequence[Voucher], params: RuleParams) -> Iterator[_Hit]:
                 "Declared tax differs from calculated tax beyond tolerance.",
                 {
                     "vat_account_code": vat_code,
-                    "base_account_code": base_code,
+                    "base_account_codes": sorted(
+                        {line.account_code for line in base_lines}
+                    ),
                     "base_direction": direction,
                     "base_fen": base_fen,
                     "tax_rate_bp": rate,
@@ -104,14 +125,15 @@ def _tax(vouchers: Sequence[Voucher], params: RuleParams) -> Iterator[_Hit]:
 def _duplicates(vouchers: Sequence[Voucher], params: RuleParams) -> Iterator[_Hit]:
     by_invoice: dict[str, list[str]] = defaultdict(list)
     for voucher in vouchers:
-        if voucher.invoice_no is not None:
-            by_invoice[voucher.invoice_no].append(voucher.voucher_id)
+        invoice = voucher.invoice_no
+        if invoice is not None and invoice.strip():
+            by_invoice[invoice].append(voucher.voucher_id)
     for ids in by_invoice.values():
         ids.sort()
 
     for voucher in vouchers:
         invoice = voucher.invoice_no
-        if invoice is None:
+        if invoice is None or not invoice.strip():
             continue
         ids = by_invoice[invoice]
         if len(ids) > 1:
@@ -166,14 +188,14 @@ def _direction(vouchers: Sequence[Voucher], params: RuleParams) -> Iterator[_Hit
             )
 
 
-BUILTIN_RULES: Mapping[str, _BuiltinRule] = MappingProxyType(
+BUILTIN_RULES: Mapping[str, _BuiltinRule | _HistoryRule] = MappingProxyType(
     {
         "UNBALANCED_ENTRY": _BuiltinRule("E01", NoParams, _balance),
         "TAX_MISCALC": _BuiltinRule("E02", TaxParams, _tax),
         "DUPLICATE_INVOICE": _BuiltinRule("E03", NoParams, _duplicates),
         "DATE_OUT_OF_PERIOD": _BuiltinRule("E04", NoParams, _period),
         "ACCOUNT_DIRECTION": _BuiltinRule("E05", NoParams, _direction),
-        "REPEATED_ENTRY": _BuiltinRule("E06", RepeatParams, _repeated_entries),
-        "AMOUNT_OUTLIER": _BuiltinRule("E07", OutlierParams, _amount_outliers),
+        "REPEATED_ENTRY": _HistoryRule("E06", RepeatParams, _repeated_entries),
+        "AMOUNT_OUTLIER": _HistoryRule("E07", OutlierParams, _amount_outliers),
     }
 )

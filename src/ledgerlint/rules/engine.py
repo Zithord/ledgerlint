@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections.abc import Iterable
+from contextlib import ExitStack
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path
@@ -19,7 +20,8 @@ from pydantic import (
 )
 
 from ledgerlint.models import Finding, Severity, Voucher
-from ledgerlint.rules.builtin import BUILTIN_RULES, RuleParams
+from ledgerlint.rules.builtin import BUILTIN_RULES, RuleParams, _HistoryRule
+from ledgerlint.rules.history import _posting_history
 
 _BALANCE_RULE = "UNBALANCED_ENTRY"
 
@@ -133,16 +135,28 @@ def load_rule_pack(
 def run_rules(vouchers: Iterable[Voucher], pack: RulePack) -> list[Finding]:
     """Run enabled rules in pack order, without changing the supplied vouchers."""
     batch = tuple(vouchers)
-    return [
-        Finding(
-            voucher_id=hit.voucher_id,
-            rule_id=rule.id,
-            error_code=rule.error_code,
-            severity=rule.severity,
-            message=hit.message,
-            evidence=hit.evidence,
-        )
-        for rule in pack.rules
-        if rule.enabled
-        for hit in BUILTIN_RULES[rule.id].check(batch, rule.params)
-    ]
+    findings: list[Finding] = []
+    with ExitStack() as stack:
+        history = None
+        for rule in pack.rules:
+            if not rule.enabled:
+                continue
+            builtin = BUILTIN_RULES[rule.id]
+            if isinstance(builtin, _HistoryRule):
+                if history is None:
+                    history = stack.enter_context(_posting_history(batch))
+                hits = builtin.check(history, rule.params)
+            else:
+                hits = builtin.check(batch, rule.params)
+            findings.extend(
+                Finding(
+                    voucher_id=hit.voucher_id,
+                    rule_id=rule.id,
+                    error_code=rule.error_code,
+                    severity=rule.severity,
+                    message=hit.message,
+                    evidence=hit.evidence,
+                )
+                for hit in hits
+            )
+    return findings

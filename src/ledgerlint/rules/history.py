@@ -1,6 +1,7 @@
 """Same-batch posting history for the E06 and E07 advisory rules."""
 
 from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import groupby
 from operator import itemgetter
@@ -10,6 +11,8 @@ import duckdb
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt
 
 from ledgerlint.models import Voucher
+
+_MAX_AMOUNT_FEN = 2**127 - 1
 
 
 class RepeatParams(BaseModel):
@@ -70,22 +73,42 @@ _QUARTILES = """
 """
 
 
-def _query(vouchers: Sequence[Voucher], sql: str, param: int) -> list[tuple[Any, ...]]:
-    rows = [
-        (
-            voucher.voucher_id,
-            voucher.date,
-            index,
-            line.counterparty,
-            line.account_code,
-            str(line.amount),
-        )
-        for voucher in vouchers
-        for index, line in enumerate(voucher.lines)
-        if line.counterparty is not None
-    ]
+@dataclass(frozen=True, slots=True)
+class _PostingHistory:
+    conn: duckdb.DuckDBPyConnection | None
+
+    def query(self, sql: str, param: int) -> list[tuple[Any, ...]]:
+        """Run a history query, or return no rows if there were no postings."""
+        if self.conn is None:
+            return []
+        return self.conn.execute(sql, [param]).fetchall()
+
+
+@contextmanager
+def _posting_history(vouchers: Sequence[Voucher]) -> Iterator[_PostingHistory]:
+    rows = []
+    for voucher in vouchers:
+        for index, line in enumerate(voucher.lines):
+            if line.counterparty is None:
+                continue
+            if line.amount > _MAX_AMOUNT_FEN:
+                raise ValueError(
+                    f"History rules support at most {_MAX_AMOUNT_FEN} fen per line; "
+                    f"voucher {voucher.voucher_id!r}, line index {index} exceeds that limit."
+                )
+            rows.append(
+                (
+                    voucher.voucher_id,
+                    voucher.date,
+                    index,
+                    line.counterparty,
+                    line.account_code,
+                    str(line.amount),
+                )
+            )
     if not rows:
-        return []
+        yield _PostingHistory(None)
+        return
     with duckdb.connect(":memory:", config={"temp_directory": ""}) as conn:
         # Bind as text before casting so DuckDB's Python bridge cannot choose DOUBLE.
         conn.execute(
@@ -98,13 +121,13 @@ def _query(vouchers: Sequence[Voucher], sql: str, param: int) -> list[tuple[Any,
             """,
             list(zip(*rows)),
         )
-        return conn.execute(sql, [param]).fetchall()
+        yield _PostingHistory(conn)
 
 
-def _repeated_entries(vouchers: Sequence[Voucher], params: BaseModel) -> Iterator[_Hit]:
+def _repeated_entries(history: _PostingHistory, params: BaseModel) -> Iterator[_Hit]:
     assert isinstance(params, RepeatParams)
     for voucher_id, rows in groupby(
-        _query(vouchers, _REPEATS, params.window_days), key=itemgetter(0)
+        history.query(_REPEATS, params.window_days), key=itemgetter(0)
     ):
         yield _Hit(
             voucher_id,
@@ -127,10 +150,10 @@ def _repeated_entries(vouchers: Sequence[Voucher], params: BaseModel) -> Iterato
         )
 
 
-def _amount_outliers(vouchers: Sequence[Voucher], params: BaseModel) -> Iterator[_Hit]:
+def _amount_outliers(history: _PostingHistory, params: BaseModel) -> Iterator[_Hit]:
     assert isinstance(params, OutlierParams)
     for voucher_id, rows in groupby(
-        _query(vouchers, _QUARTILES, params.min_history), key=itemgetter(0)
+        history.query(_QUARTILES, params.min_history), key=itemgetter(0)
     ):
         outliers = []
         for _, index, party, account, amount, size, q1, q3 in rows:

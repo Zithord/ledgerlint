@@ -35,7 +35,9 @@ def _voucher(
         date=date,
         period=period,
         invoice_no=invoice_no,
-        lines=lines if lines is not None else [],
+        lines=lines
+        if lines is not None
+        else [_line("1001", "D", 1), _line("1002", "C", 1)],
         tax_rate_bp=tax_rate_bp,
         tax_amount=tax_amount,
     )
@@ -76,7 +78,7 @@ def test_balance(pack: RulePack) -> None:
     unbalanced = _voucher(
         lines=[_line("1001", "D", large), _line("1002", "C", large + 1)]
     )
-    assert run_rules([balanced, _voucher()], pack) == []
+    assert run_rules([balanced], pack) == []
     (finding,) = run_rules([unbalanced], pack)
     assert (
         finding.voucher_id,
@@ -94,6 +96,12 @@ def test_balance(pack: RulePack) -> None:
         "credit_fen": large + 1,
         "difference_fen": -1,
     }
+
+
+def test_balance_reports_a_voucher_with_no_lines(pack: RulePack) -> None:
+    """An empty voucher is valid model input but gets exactly one E01 finding."""
+    (finding,) = run_rules([_voucher(lines=[])], pack)
+    assert (finding.error_code, finding.evidence) == ("E01", {"line_count": 0})
 
 
 @pytest.mark.parametrize("vat_code", ["222102", "222101"])
@@ -114,7 +122,7 @@ def test_tax_half_up_and_inclusive_tolerance(
     assert finding.error_code == "E02"
     assert finding.evidence == {
         "vat_account_code": vat_code,
-        "base_account_code": "6001" if vat_code == "222102" else "1405",
+        "base_account_codes": ["6001" if vat_code == "222102" else "1405"],
         "base_direction": "C" if vat_code == "222102" else "D",
         "base_fen": 150,
         "tax_rate_bp": 100,
@@ -139,6 +147,92 @@ def test_tax_inapplicable_without_metadata_or_vat(pack: RulePack) -> None:
         )
         == []
     )
+
+
+@pytest.mark.parametrize(
+    (
+        "code",
+        "base_side",
+        "vat_code",
+        "settlement_code",
+        "settlement_side",
+        "rate",
+        "tax",
+    ),
+    [
+        ("6051", "C", "222102", "1122", "D", 600, 6_000),
+        ("1403", "D", "222101", "2202", "C", 1300, 13_000),
+    ],
+)
+def test_tax_for_other_revenue_and_raw_materials(
+    pack: RulePack,
+    code: str,
+    base_side: Direction,
+    vat_code: str,
+    settlement_code: str,
+    settlement_side: Direction,
+    rate: int,
+    tax: int,
+) -> None:
+    """Both alternate accounts pass correct tax and report incorrect tax."""
+    base = 100_000
+    voucher = _voucher(
+        tax_rate_bp=rate,
+        tax_amount=tax,
+        lines=[
+            _line(code, base_side, base),
+            _line(vat_code, base_side, tax),
+            _line(settlement_code, settlement_side, base + tax),
+        ],
+    )
+    assert run_rules([voucher], pack) == []
+    voucher.tax_amount = tax + 2
+    (finding,) = run_rules([voucher], pack)
+    assert finding.error_code == "E02"
+    assert finding.evidence["base_account_codes"] == [code]
+    assert finding.evidence["base_fen"] == base
+    assert finding.evidence["expected_tax_fen"] == tax
+    assert finding.evidence["difference_fen"] == 2
+
+
+@pytest.mark.parametrize(
+    ("vat_code", "side", "base_codes", "excluded"),
+    [
+        (
+            "222102",
+            "C",
+            ("6051", "6001"),
+            [_line("2202", "C", 100), _line("9999", "C", 100)],
+        ),
+        (
+            "222101",
+            "D",
+            ("1601", "1403"),
+            [_line("222101", "D", 100), _line("6602", "C", 100)],
+        ),
+    ],
+)
+def test_tax_combines_eligible_base_accounts(
+    pack: RulePack,
+    vat_code: str,
+    side: Direction,
+    base_codes: tuple[str, str],
+    excluded: list[Line],
+) -> None:
+    """Evidence includes each eligible account and excludes unrelated postings."""
+    voucher = _voucher(
+        tax_rate_bp=1000,
+        tax_amount=0,
+        lines=[
+            *[_line(code, side, 100) for code in base_codes],
+            _line(vat_code, side, 20),
+            *excluded,
+        ],
+    )
+    (finding,) = _for_code(pack, "E02", voucher)
+    assert finding.evidence["base_account_codes"] == sorted(base_codes)
+    assert finding.evidence["base_fen"] == 200
+    assert finding.evidence["expected_tax_fen"] == 20
 
 
 def test_tax_excludes_wrong_side_and_uses_output_for_mixed_vat(pack: RulePack) -> None:
@@ -183,6 +277,16 @@ def test_duplicate_invoice(pack: RulePack) -> None:
     assert all(f.evidence == triple_evidence for f in triple)
 
 
+def test_duplicate_invoice_ignores_blank_values(pack: RulePack) -> None:
+    """Blank values are ignored without trimming meaningful invoice numbers."""
+    values = ["", "", " \t", " \t", "SYN-1", " SYN-1 "]
+    vouchers = [
+        _voucher(f"V{index}", invoice_no=value) for index, value in enumerate(values)
+    ]
+    assert [voucher.invoice_no for voucher in vouchers] == values
+    assert run_rules(vouchers, pack) == []
+
+
 def test_period_boundaries(pack: RulePack) -> None:
     """Both endpoints of leap February pass; the neighboring dates do not."""
     assert run_rules([_voucher(), _voucher(date=dt.date(2024, 2, 29))], pack) == []
@@ -194,6 +298,24 @@ def test_period_boundaries(pack: RulePack) -> None:
         {"date": "2024-01-31", "period": "2024-02", "date_period": "2024-01"},
         {"date": "2024-03-01", "period": "2024-02", "date_period": "2024-03"},
     ]
+
+
+@pytest.mark.parametrize(
+    ("posted", "period", "date_period"),
+    [("2023-02-15", "2024-02", "2023-02"), ("2024-12-31", "2025-01", "2024-12")],
+)
+def test_period_rejects_a_different_calendar_year(
+    pack: RulePack, posted: str, period: str, date_period: str
+) -> None:
+    """A period must match the year as well as the month."""
+    voucher = _voucher(date=dt.date.fromisoformat(posted), period=period)
+    (finding,) = run_rules([voucher], pack)
+    assert finding.error_code == "E04"
+    assert finding.evidence == {
+        "date": posted,
+        "period": period,
+        "date_period": date_period,
+    }
 
 
 def test_account_direction(pack: RulePack) -> None:

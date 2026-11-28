@@ -55,7 +55,10 @@ def test_line_rejects_invalid_shape(field: str, value: object) -> None:
         ("period", "2026-04\n"),
         ("invoice_no", 123),
         ("tax_rate_bp", True),
+        ("tax_rate_bp", -1),
+        ("tax_rate_bp", 10_001),
         ("tax_amount", "130"),
+        ("tax_amount", -1),
         ("lines", None),
     ],
 )
@@ -73,6 +76,20 @@ def test_voucher_rejects_invalid_shape(field: str, value: object) -> None:
         Voucher.model_validate(data)
 
     assert exc.value.errors()[0]["loc"] == (field,)
+
+
+@pytest.mark.parametrize("rate", [0, 10_000])
+def test_voucher_accepts_tax_boundaries(rate: int) -> None:
+    """Both rate endpoints and a zero tax amount are valid."""
+    voucher = Voucher(
+        voucher_id="synthetic-tax",
+        date=date(2026, 4, 1),
+        period="2026-04",
+        lines=[],
+        tax_rate_bp=rate,
+        tax_amount=0,
+    )
+    assert (voucher.tax_rate_bp, voucher.tax_amount) == (rate, 0)
 
 
 def test_voucher_validates_nested_line() -> None:

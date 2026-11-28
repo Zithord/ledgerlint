@@ -33,7 +33,7 @@ _Default = TypeVar("_Default")
 @pytest.fixture(autouse=True)
 def _no_key_or_sockets(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
-    blocked = Mock(side_effect=AssertionError("T8 tests must not open sockets"))
+    blocked = Mock(side_effect=AssertionError("Tests must not open sockets"))
     monkeypatch.setattr(socket, "socket", blocked)
     yield
     blocked.assert_not_called()
@@ -45,7 +45,7 @@ def _sample() -> Voucher:
         date=date(2024, 1, 2),
         period="2024-01",
         invoice_no="SYN-PRIVATE-INVOICE",
-        tax_rate_bp=987654321,
+        tax_rate_bp=9876,
         tax_amount=345678901,
         lines=[
             Line(
@@ -143,9 +143,26 @@ def test_mock_is_deterministic() -> None:
     assert run_semantic([voucher], mock) == []
 
 
+def test_mock_allows_other_revenue_for_synthetic_sales() -> None:
+    """The legitimate 6051 credit is clean; a miscoded 6051 debit is not."""
+    sales = [
+        voucher
+        for voucher in generate(8, seed=17).vouchers
+        if voucher.lines[1].account_code == "6051"
+    ]
+    (sale,) = sales
+    mock = MockProvider()
+    assert run_semantic(sales, mock) == []
+    sale.lines[0].account_code = "6051"
+    (finding,) = run_semantic(sales, mock)
+    assert finding.error_code == "E05"
+
+
 @pytest.mark.parametrize(
     "reply",
     [
+        None,
+        b'{"suspect":true,"confidence":0.5,"reason":"ok"}',
         "not JSON",
         "[]",
         '{"suspect":true,"confidence":0.5}',
@@ -167,7 +184,7 @@ def test_mock_is_deterministic() -> None:
     ],
 )
 def test_invalid_reply_becomes_advisory_after_two_attempts(
-    reply: str, monkeypatch: pytest.MonkeyPatch
+    reply: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Invalid replies retry exactly once and never emit an E05 classification."""
     voucher = _sample()
@@ -199,7 +216,7 @@ def test_retry_can_recover(confidence: int, monkeypatch: pytest.MonkeyPatch) -> 
     mock = MockProvider()
     complete = Mock(
         side_effect=[
-            "invalid",
+            None,
             json.dumps(
                 {"suspect": True, "confidence": confidence, "reason": "synthetic"}
             ),

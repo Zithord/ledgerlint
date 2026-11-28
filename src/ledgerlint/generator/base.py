@@ -2,18 +2,22 @@
 
 import json
 from calendar import monthrange
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from math import isfinite
 from pathlib import Path
 from random import Random
+from typing import TypeVar
+
+from pydantic import ValidationError
 
 from ledgerlint.generator.inject import _error_weights, _inject_errors
 from ledgerlint.models import Direction, Line, Voucher
 
 _FIRST_YEAR = 2024
 _TAX_RATES_BP = (1300, 900, 600, 300)
+_Row = TypeVar("_Row")
 
 
 @dataclass(slots=True)
@@ -44,18 +48,19 @@ def _clean_voucher(
         tax_rate_bp = rng.choice(_TAX_RATES_BP)
         tax_amount = (base * tax_rate_bp + 5_000) // 10_000
         gross = base + tax_amount
+        alternate = (index // 4) % 2
         if template == 0:
             memo = "Synthetic sale"
             postings = [
                 ("1122", "D", gross),
-                ("6001", "C", base),
+                ("6051" if alternate else "6001", "C", base),
                 ("222102", "C", tax_amount),
             ]
         else:
             memo = "Synthetic purchase"
             postings = [
                 ("2202", "C", gross),
-                ("1405", "D", base),
+                ("1403" if alternate else "1405", "D", base),
                 ("222101", "D", tax_amount),
             ]
     elif template == 2:
@@ -135,14 +140,36 @@ def write_dataset(dataset: Dataset, directory: str | Path) -> None:
             output.write(json.dumps(row, separators=(",", ":")) + "\n")
 
 
+def _read_jsonl(path: Path, parse: Callable[[str], _Row]) -> list[_Row]:
+    rows = []
+    with path.open("rb") as source:
+        for number, raw in enumerate(source, start=1):
+            try:
+                line = raw.decode("utf-8")
+                if line.strip():
+                    rows.append(parse(line))
+            except (ValueError, KeyError, TypeError, RecursionError) as exc:
+                if isinstance(exc, ValidationError):
+                    error = exc.errors(include_input=False, include_url=False)[0]
+                    location = ".".join(map(str, error["loc"]))
+                    detail = f"{location}: {error['msg']}" if location else error["msg"]
+                else:
+                    detail = str(exc)
+                raise ValueError(
+                    f"Invalid JSONL in {path}, line {number}: {detail}"
+                ) from exc
+    return rows
+
+
+def _parse_label(line: str) -> tuple[str, str]:
+    row = json.loads(line)
+    return row["voucher_id"], row["error_code"]
+
+
 def read_dataset(directory: str | Path) -> Dataset:
-    """Read the voucher and label JSONL files written by write_dataset."""
+    """Read UTF-8 voucher and label JSONL, skipping blank and whitespace-only lines."""
     path = Path(directory)
-    with (path / "vouchers.jsonl").open(encoding="utf-8") as source:
-        vouchers = [Voucher.model_validate_json(line) for line in source]
-    labels: list[tuple[str, str]] = []
-    with (path / "labels.jsonl").open(encoding="utf-8") as source:
-        for line in source:
-            row = json.loads(line)
-            labels.append((row["voucher_id"], row["error_code"]))
-    return Dataset(vouchers, labels)
+    return Dataset(
+        _read_jsonl(path / "vouchers.jsonl", Voucher.model_validate_json),
+        _read_jsonl(path / "labels.jsonl", _parse_label),
+    )

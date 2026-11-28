@@ -23,15 +23,21 @@ Pack version: `1`.
 ## What the checks mean
 
 - **E01 (balance):** compares the sum of all debit amounts with the sum of
-  all credit amounts. This rule must be present and cannot be disabled.
+  all credit amounts and flags vouchers with no lines. This rule must be
+  present and cannot be disabled.
 - **E02 (tax):** compares declared tax with an integer-fen, half-up
-  calculation on the supported sale or purchase base. It needs both tax
-  fields and a recognized VAT account. It does not validate statutory rates
-  or compare the calculated amount with the VAT line itself. The rates are
-  synthetic configuration.
-- **E03 (invoice):** flags each voucher sharing a non-null invoice number
-  within the batch, including duplicates across periods.
-- **E04 (period):** compares the date's calendar month with the declared period.
+  calculation, allowing the configured tolerance. It needs both tax fields
+  and a recognized VAT account. For output VAT (`222102`), the base is the
+  sum of credits to revenue accounts in the chart. For input VAT (`222101`),
+  the base is the sum of debits other than input VAT lines. If both VAT
+  accounts occur, the output calculation takes precedence. Evidence includes
+  the base account codes, total base in fen, and tax amounts compared. Rates
+  are synthetic configuration; this check does not validate statutory rates
+  or compare calculated tax with the VAT posting itself.
+- **E03 (invoice):** flags each voucher sharing an invoice number within the
+  batch, including duplicates across periods. Null, empty, and whitespace-only
+  numbers are ignored; other numbers are compared as provided.
+- **E04 (period):** compares the date's calendar year and month with the declared period.
 - **E05 (direction):** flags a known revenue or expense account posted
   opposite to its normal direction. It does not infer reversal intent or
   judge whether the memo matches the account.
@@ -46,6 +52,11 @@ Pack version: `1`.
 The history rules skip lines without a counterparty. They include bank and
 VAT lines and do not partition history by debit/credit direction. Findings
 are leads to review, not instructions to change postings.
+
+With a history rule enabled, eligible lines must not exceed `2**127 - 1`
+fen (DuckDB's signed 128-bit integer limit). Larger eligible amounts raise a
+`ValueError` before DuckDB is called. This limit does not apply to the default
+pack.
 
 ## Opt in to the history rules
 

@@ -20,6 +20,11 @@ Overall precision, recall, and F1 use summed pair counts. A ratio whose
 denominator is zero is `null`. Rate and count results are deterministic for
 these fixtures; snapshots still have distinct run IDs and timestamps.
 
+The E01–E05 scores of 1.000 come from generator templates and rules that
+share the same assumptions. They show that the pipeline is internally
+consistent, not that these rules avoid false positives on real vouchers
+or data shaped differently from the templates.
+
 ## Opt-in history checks on clean data
 
 The history rules see bank and VAT postings as well as other lines with
@@ -71,17 +76,17 @@ With rent **off**, the tool reports:
 
 | Error code | TP | FP | FN | Precision | Recall | F1 | Clean-voucher FPR |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| E07 | 0 | 19 | 0 | 0.000 | null | 0.000 | 0.016 |
-| **Overall** | 0 | 19 | 0 | 0.000 | null | 0.000 | 0.016 |
+| E07 | 0 | 17 | 0 | 0.000 | null | 0.000 | 0.014 |
+| **Overall** | 0 | 17 | 0 | 0.000 | null | 0.000 | 0.014 |
 
-At `k=2`, 11 of the 19 E07 false positives had only VAT lines in their
+At `k=2`, 11 of the 17 E07 false positives had only VAT lines in their
 evidence. With rent **on**, the tool reports:
 
 | Error code | TP | FP | FN | Precision | Recall | F1 | Clean-voucher FPR |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | E06 | 0 | 11 | 0 | 0.000 | null | 0.000 | 0.009 |
-| E07 | 0 | 20 | 0 | 0.000 | null | 0.000 | 0.017 |
-| **Overall** | 0 | 31 | 0 | 0.000 | null | 0.000 | 0.026 |
+| E07 | 0 | 18 | 0 | 0.000 | null | 0.000 | 0.015 |
+| **Overall** | 0 | 29 | 0 | 0.000 | null | 0.000 | 0.024 |
 
 The hard-negative fixture covers a single legitimate recurring rent
 pattern, not the range of reasons postings might recur.

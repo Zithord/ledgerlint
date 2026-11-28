@@ -74,6 +74,8 @@ def _check_voucher(
     prompt = build_prompt(voucher)
     for _ in range(2):
         text = provider.complete(prompt, temperature=temperature)
+        if not isinstance(text, str):
+            continue
         try:
             suspect, confidence = _parse_response(text)
         except (ValueError, RecursionError, InvalidOperation):
