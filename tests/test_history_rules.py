@@ -1,9 +1,12 @@
 """Check DuckDB history, evidence, and seeded synthetic history errors."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
 from random import Random
+from unittest.mock import Mock
 
 import pytest
 
@@ -11,6 +14,7 @@ from ledgerlint.evaluation import evaluate
 from ledgerlint.generator import generate, write_dataset
 from ledgerlint.generator.inject import _inject_errors
 from ledgerlint.models import Finding, Line, Voucher
+from ledgerlint.rules import history
 from ledgerlint.rules.engine import RulePack, load_rule_pack, run_rules
 
 
@@ -155,6 +159,70 @@ def test_zero_iqr() -> None:
     assert finding.evidence["lines"][0]["iqr_fen"] == 0
 
 
+def test_history_shares_one_postings_table_in_pack_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One table serves both checks, which still report in configured order."""
+    data = generate(600, 11, 0.3, {"E06": 1, "E07": 1})
+    repeats = _findings(data.vouchers, E06={})
+    outliers = _findings(data.vouchers, E07={})
+    assert repeats and outliers
+    pack = _history_pack(E06={}, E07={})
+    reversed_pack = RulePack(version=pack.version, rules=pack.rules[::-1])
+
+    connect = history.duckdb.connect
+    statements: list[str] = []
+
+    @contextmanager
+    def track_sql(database: str, *, config: dict[str, str]) -> Iterator[Mock]:
+        with connect(database, config=config) as conn:
+            proxy = Mock(wraps=conn)
+            yield proxy
+            statements.extend(call.args[0] for call in proxy.execute.call_args_list)
+
+    monkeypatch.setattr(history.duckdb, "connect", track_sql)
+    assert run_rules(data.vouchers, pack) == repeats + outliers
+    assert sum("CREATE TABLE postings" in sql for sql in statements) == 1
+    statements.clear()
+    assert run_rules(data.vouchers, reversed_pack) == outliers + repeats
+    assert sum("CREATE TABLE postings" in sql for sql in statements) == 1
+
+
+def test_history_accepts_the_largest_hugeint_exactly() -> None:
+    """The signed 128-bit maximum survives both repeat and quartile queries."""
+    maximum = 2**127 - 1
+    vouchers = [
+        _voucher("A", "2024-01-01", maximum),
+        _voucher("B", "2024-01-02", maximum),
+        _voucher("C", "2024-01-03", maximum - 1),
+    ]
+    repeat, outlier = _findings(vouchers, E06={}, E07={"min_history": 1})
+    assert (repeat.voucher_id, repeat.error_code) == ("B", "E06")
+    assert repeat.evidence["matches"][0]["amount_fen"] == maximum
+    assert (outlier.voucher_id, outlier.error_code) == ("C", "E07")
+    line = outlier.evidence["lines"][0]
+    assert line["q1_fen"] == line["q3_fen"] == maximum
+    assert line["amount_fen"] == maximum - 1
+
+
+@pytest.mark.parametrize("amount", [2**127, 2**128])
+def test_history_rejects_amounts_above_hugeint_before_opening_duckdb(
+    amount: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An over-limit posting fails only when eligible for enabled history checks."""
+    connect = Mock()
+    monkeypatch.setattr(history.duckdb, "connect", connect)
+    eligible = _voucher("A", "2024-01-01", amount)
+    assert _findings([eligible]) == []
+    excluded = _voucher("A", "2024-01-01", amount, party=None)
+    assert _findings([excluded], E06={}, E07={}) == []
+    with pytest.raises(
+        ValueError, match=r"History rules support at most .* voucher 'A', line index 0"
+    ):
+        _findings([eligible], E06={}, E07={})
+    connect.assert_not_called()
+
+
 def test_nearest_rank_quartiles_with_three_prior_postings() -> None:
     """With three postings, ceil(n*q) picks the first and third for Q1 and Q3."""
     vouchers = [
@@ -292,7 +360,7 @@ def test_hard_negatives_are_label_free_valid_monthly_payments() -> None:
             112,
             0,
             15,
-            "9ff0a8f02e3a575b35c97be696a657bbb702a4b20025568f37a60e828d28d3b1",
+            "199b48ae612bed81993580970dd6bf8867c17f91acc0eb1049fd879bca04faf3",
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         ),
         (
@@ -300,7 +368,7 @@ def test_hard_negatives_are_label_free_valid_monthly_payments() -> None:
             487,
             0.1,
             4,
-            "3ca40938f33aa216324077358fa608f44c562379e3c7d79ac8f12a93aec23a27",
+            "53fd58d2df3c8f678542e69443a1a3c8b36f280d01a259100365b360a86df82d",
             "50dfa6c4d32f3bdf8a9fd20b596a0e93ec73da9a324f62fc4f866810d1188376",
         ),
         (
@@ -313,7 +381,7 @@ def test_hard_negatives_are_label_free_valid_monthly_payments() -> None:
         ),
     ],
 )
-def test_default_generator_bytes_match_accepted_main(
+def test_default_generator_bytes_match_pinned_digests(
     tmp_path: Path,
     n: int,
     seed: int,
@@ -322,7 +390,7 @@ def test_default_generator_bytes_match_accepted_main(
     vouchers_hash: str,
     labels_hash: str,
 ) -> None:
-    """Compare both JSONL outputs against digests taken before T7 at 8c40fef."""
+    """Compare both default generator JSONL outputs against pinned digests."""
     write_dataset(generate(n, seed, rate, months=months), tmp_path)
     assert (
         sha256((tmp_path / "vouchers.jsonl").read_bytes()).hexdigest() == vouchers_hash

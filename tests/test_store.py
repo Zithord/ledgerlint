@@ -32,7 +32,7 @@ def _voucher(voucher_id: str = "V1", **fields: object) -> Voucher:
             "voucher_id": voucher_id,
             "date": dt.date(2024, 2, 1),
             "period": "2024-02",
-            "lines": [],
+            "lines": [_line("1001", "D", 1), _line("1002", "C", 1)],
             **fields,
         }
     )

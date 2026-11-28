@@ -35,6 +35,8 @@ class MockProvider:
         if any(
             line["memo"] in _SYNTHETIC_MEMOS
             and line["account_code"] in {"6051", "6601"}
+            and (line["memo"], line["account_code"], line["direction"])
+            != ("Synthetic sale", "6051", "C")
             for line in lines
         ):
             return '{"suspect":true,"confidence":0.95,"reason":"Synthetic miscoding."}'

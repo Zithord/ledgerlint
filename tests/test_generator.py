@@ -42,10 +42,15 @@ def _check(dataset: Dataset, *, tax_tolerance: int = 1) -> set[tuple[str, str]]:
         ]
         if vat:
             (posting,) = vat
-            base_code, side = (
-                ("6001", "C") if posting.account_code == "222102" else ("1405", "D")
+            _, base_line, vat_line = voucher.lines
+            assert vat_line == posting
+            base_codes, side = (
+                ({"6001", "6051"}, "C")
+                if posting.account_code == "222102"
+                else ({"1403", "1405"}, "D")
             )
-            assert posting.direction == side
+            assert base_line.account_code in base_codes
+            assert base_line.direction == posting.direction == side
             assert voucher.tax_rate_bp is not None and voucher.tax_rate_bp in (
                 1300,
                 900,
@@ -54,12 +59,7 @@ def _check(dataset: Dataset, *, tax_tolerance: int = 1) -> set[tuple[str, str]]:
             )
             assert posting.amount == voucher.tax_amount
             assert voucher.invoice_no is not None
-            base = sum(
-                line.amount
-                for line in voucher.lines
-                if line.account_code == base_code and line.direction == side
-            )
-            assert base > 0
+            base = base_line.amount
             expected_tax = (Decimal(base) * voucher.tax_rate_bp / 10_000).quantize(
                 Decimal(1), rounding=ROUND_HALF_UP
             )
@@ -88,15 +88,14 @@ def test_clean_ledgers() -> None:
     }
     assert len({v.period for v in dataset.vouchers}) == 15
     assert {v.tax_rate_bp for v in dataset.vouchers} == {None, 1300, 900, 600, 300}
+    assert {
+        v.lines[1].account_code for v in dataset.vouchers if v.tax_rate_bp is not None
+    } == {"6001", "6051", "1403", "1405"}
 
     ties = []
     for voucher in dataset.vouchers:
         if voucher.tax_rate_bp is not None:
-            base = sum(
-                line.amount
-                for line in voucher.lines
-                if line.account_code in ("6001", "1405")
-            )
+            base = voucher.lines[1].amount
             numerator = base * voucher.tax_rate_bp
             if numerator % 10_000 == 5_000:
                 ties.append(voucher)
@@ -183,6 +182,43 @@ def test_empty_dataset(tmp_path: Path) -> None:
     assert (tmp_path / "vouchers.jsonl").read_bytes() == b""
     assert (tmp_path / "labels.jsonl").read_bytes() == b""
     assert read_dataset(tmp_path) == empty == Dataset([], [])
+
+
+def test_read_dataset_skips_blank_lines_in_both_files(tmp_path: Path) -> None:
+    """Blank rows at the start, between records, and at the end are ignored."""
+    dataset = generate(8, seed=23, error_rate=1, error_mix={"E01": 1})
+    assert dataset.labels
+    write_dataset(dataset, tmp_path)
+    for name in ("vouchers.jsonl", "labels.jsonl"):
+        path = tmp_path / name
+        records = path.read_bytes().splitlines(keepends=True)
+        path.write_bytes(b"\r\n" + " \t\u2003\r\n".encode().join(records) + b" \t\n\n")
+    assert read_dataset(tmp_path) == dataset
+
+
+@pytest.mark.parametrize(
+    ("name", "invalid"),
+    [
+        ("vouchers.jsonl", b"{"),
+        ("vouchers.jsonl", b"{}"),
+        ("vouchers.jsonl", b'{"voucher_id":["synthetic-invalid-input"]}'),
+        ("labels.jsonl", b"{"),
+        ("labels.jsonl", b"{}"),
+        ("labels.jsonl", b"[]"),
+        ("labels.jsonl", b"\xff"),
+    ],
+)
+def test_read_dataset_error_names_file_and_physical_line(
+    tmp_path: Path, name: str, invalid: bytes
+) -> None:
+    """Parse failures name the input file and count preceding blank lines."""
+    write_dataset(Dataset([], []), tmp_path)
+    path = tmp_path / name
+    path.write_bytes(b"\n \t\n" + invalid + b"\n")
+    with pytest.raises(ValueError) as error:
+        read_dataset(tmp_path)
+    assert f"{path}, line 3:" in str(error.value)
+    assert "synthetic-invalid-input" not in str(error.value)
 
 
 @pytest.mark.parametrize(

@@ -26,8 +26,8 @@ class Voucher(BaseModel):
     date: Annotated[dt.date, Field(strict=True)]
     period: Annotated[str, Field(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")]
     invoice_no: str | None = None
-    tax_rate_bp: Annotated[int, Field(strict=True)] | None = None
-    tax_amount: Annotated[int, Field(strict=True)] | None = None
+    tax_rate_bp: Annotated[int, Field(strict=True, ge=0, le=10_000)] | None = None
+    tax_amount: Annotated[int, Field(strict=True, ge=0)] | None = None
     lines: list[Line]
 
 
