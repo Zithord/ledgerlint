@@ -103,7 +103,7 @@ test("contract violations inside a recognised document are reported", () => {
   );
   const ev = JSON.parse(read("eval.json"));
   ev.overall.precision = "1.0";
-  assert.throws(() => V.parseDocument(JSON.stringify(ev), "e.json"), /overall\.precision must be a number or null/);
+  assert.throws(() => V.parseDocument(JSON.stringify(ev), "e.json"), /overall\.precision must be a number from 0 to 1, or null/);
   const diff = JSON.parse(read("diff.json"));
   diff.changed_details[0].after = null;
   diff.input_changed = "no";
@@ -111,6 +111,99 @@ test("contract violations inside a recognised document are reported", () => {
     () => V.parseDocument(JSON.stringify(diff), "d.json"),
     /input_changed is not a boolean.*changed_details\[0\]\.after is not an object/,
   );
+});
+
+const PROTOTYPE_NAMES = ["constructor", "__proto__", "toString", "hasOwnProperty"];
+
+test("countBy treats Object.prototype names as ordinary values", () => {
+  for (const name of PROTOTYPE_NAMES) {
+    const counts = V.countBy([finding({ severity: name }), finding({ severity: name }), finding()], "severity");
+    assert.deepEqual(Object.entries(counts), [[name, 2], ["error", 1]], name);
+    assert.equal(Object.getPrototypeOf(counts), null);
+  }
+  assert.deepEqual(Object.entries(V.countBy([finding({ severity: "constructor" })], "severity")), [["constructor", 1]]);
+});
+
+test("distinctValues and severityOptions keep Object.prototype names", () => {
+  const items = PROTOTYPE_NAMES.map((name) => finding({ error_code: name, severity: name }));
+  items.push(finding({ error_code: "__proto__" }));
+  assert.deepEqual(V.distinctValues(items, "error_code"), PROTOTYPE_NAMES.slice().sort());
+  assert.deepEqual(V.severityOptions(items), ["error", "warn"].concat(PROTOTYPE_NAMES.slice().sort()));
+  assert.deepEqual(V.filterFindings(items, { errorCode: "__proto__" }).length, 2);
+});
+
+test("pairChanges handles evidence keys named like Object.prototype members", () => {
+  // JSON.parse creates own properties even for "__proto__".
+  const before = JSON.parse('{"voucher_id":"v","rule_id":"r","error_code":"E01","severity":"error","message":"m",' +
+    '"evidence":{"__proto__":1,"constructor":"a","toString":true}}');
+  const after = JSON.parse('{"voucher_id":"v","rule_id":"r","error_code":"E01","severity":"error","message":"m",' +
+    '"evidence":{"__proto__":2,"constructor":"a","hasOwnProperty":null}}');
+  assert.deepEqual(V.pairChanges(before, after), [
+    { field: "evidence.__proto__", before: 1, after: 2 },
+    { field: "evidence.hasOwnProperty", before: undefined, after: null },
+    { field: "evidence.toString", before: true, after: undefined },
+  ]);
+  const noEvidence = finding({ evidence: null });
+  assert.deepEqual(V.pairChanges(noEvidence, finding({ evidence: { constructor: 1 } })), [
+    { field: "evidence.constructor", before: undefined, after: 1 },
+  ]);
+  assert.deepEqual(V.pairChanges(noEvidence, noEvidence), []);
+});
+
+/** Assert that a mutated sample is rejected with a message matching `pattern`. */
+function rejects(sampleName, mutate, pattern) {
+  const doc = JSON.parse(read(sampleName));
+  mutate(doc);
+  assert.throws(
+    () => V.parseDocument(JSON.stringify(doc), "bad.json"),
+    (err) => err instanceof V.ViewerError && /^bad\.json: looks like a .* document but does not match/.test(err.message) &&
+      pattern.test(err.message),
+    String(pattern),
+  );
+}
+
+test("run documents need string ids, hashes and timestamps and an integer pack version", () => {
+  rejects("run.json", (d) => { d.run_id = 42; }, /run_id is not a string/);
+  rejects("run.json", (d) => { d.created_at = 1764224517; }, /created_at is not a string/);
+  rejects("run.json", (d) => { d.input_hash = { sha256: "x" }; }, /input_hash is not a string/);
+  rejects("run.json", (d) => { d.rulepack_hash = null; }, /rulepack_hash is not a string/);
+  rejects("run.json", (d) => { d.tool_version = 1; }, /tool_version is not a string/);
+  rejects("run.json", (d) => { d.rulepack_version = "1"; }, /rulepack_version is not an integer/);
+  rejects("run.json", (d) => { d.rulepack_version = 1.5; }, /rulepack_version is not an integer/);
+});
+
+test("eval documents need a string run id, non-negative integer counts and ratios in [0, 1]", () => {
+  rejects("eval.json", (d) => { d.run_id = ["x"]; }, /run_id is not a string/);
+  rejects("eval.json", (d) => { d.clean_vouchers = -1; }, /clean_vouchers is missing or not a non-negative integer/);
+  rejects("eval.json", (d) => { d.clean_vouchers = 2.5; }, /clean_vouchers is missing or not a non-negative integer/);
+  rejects("eval.json", (d) => { d.overall.tp = -3; }, /overall\.tp is missing or not a non-negative integer/);
+  rejects("eval.json", (d) => { d.per_code.E01.fn = 0.5; }, /per_code\.E01\.fn is missing or not a non-negative integer/);
+  rejects("eval.json", (d) => { delete d.overall.fp; }, /overall\.fp is missing/);
+  rejects("eval.json", (d) => { d.overall.recall = 1.2; }, /overall\.recall must be a number from 0 to 1, or null/);
+  rejects("eval.json", (d) => { d.per_code.E02.f1 = -0.1; }, /per_code\.E02\.f1 must be a number from 0 to 1, or null/);
+  rejects("eval.json", (d) => { d.overall.precision = "1.0"; }, /overall\.precision must be a number from 0 to 1, or null/);
+  // JSON cannot spell Infinity, but an overflowing literal parses to it.
+  const ev = read("eval.json").replace(/"false_positive_rate":[^,}]*\}\}\s*$/, '"false_positive_rate":1e999}}');
+  assert.ok(ev !== read("eval.json"));
+  assert.throws(() => V.parseDocument(ev, "e.json"), /overall\.false_positive_rate must be a number from 0 to 1, or null/);
+});
+
+test("diff documents need string run ids and boolean change flags", () => {
+  rejects("diff.json", (d) => { d.run_a = 1; }, /run_a is not a string/);
+  rejects("diff.json", (d) => { d.run_b = null; }, /run_b is not a string/);
+  rejects("diff.json", (d) => { d.rulepack_changed = 0; }, /rulepack_changed is not a boolean/);
+  rejects("diff.json", (d) => { d.changed_rule_ids = [1]; }, /changed_rule_ids is not an array of strings/);
+});
+
+test("every committed sample except the two error samples loads", () => {
+  const errorSamples = ["broken.json", "not_ledgerlint.json"];
+  for (const name of fs.readdirSync(SAMPLE).filter((n) => n.endsWith(".json"))) {
+    if (errorSamples.includes(name)) {
+      assert.throws(() => V.parseDocument(read(name), name), V.ViewerError, name);
+    } else {
+      assert.equal(V.parseDocument(read(name), name).name, name);
+    }
+  }
 });
 
 test("filterFindings combines code, severity and case-insensitive voucher search", () => {
@@ -198,7 +291,7 @@ test("severityOptions always offers error and warn", () => {
 test("helpers: distinctValues, countBy, shortValue, canonicalJson", () => {
   const items = [finding({ error_code: "E03" }), finding({ error_code: "E01" }), finding({ error_code: "E03" })];
   assert.deepEqual(V.distinctValues(items, "error_code"), ["E01", "E03"]);
-  assert.deepEqual(V.countBy(items, "error_code"), { E03: 2, E01: 1 });
+  assert.deepEqual(Object.entries(V.countBy(items, "error_code")), [["E03", 2], ["E01", 1]]);
   assert.equal(V.shortValue(undefined), "(absent)");
   assert.equal(V.shortValue("<script>&"), '"<script>&"');
   assert.equal(V.shortValue("x".repeat(100), 10).length, 10);

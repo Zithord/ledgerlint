@@ -27,7 +27,7 @@
   /* Core                                                                */
   /* ------------------------------------------------------------------ */
 
-  /** Required top-level keys per document kind (from the T6 JSON contract). */
+  /** Required top-level keys per document kind (from the CLI --json output contract). */
   var KIND_KEYS = {
     run: [
       "run_id",
@@ -136,14 +136,30 @@
       return;
     }
     METRIC_COUNTS.forEach(function (field) {
-      if (typeof value[field] !== "number") {
-        problems.push(where + "." + field + " is missing or not a number");
-      }
+      checkCount(value[field], where + "." + field, problems);
     });
     METRIC_RATIOS.forEach(function (field) {
       var v = value[field];
-      if (!(v === null || typeof v === "number")) {
-        problems.push(where + "." + field + " must be a number or null");
+      if (!(v === null || (typeof v === "number" && isFinite(v) && v >= 0 && v <= 1))) {
+        problems.push(where + "." + field + " must be a number from 0 to 1, or null");
+      }
+    });
+  }
+
+  function isCount(value) {
+    return typeof value === "number" && Number.isInteger(value) && value >= 0;
+  }
+
+  function checkCount(value, where, problems) {
+    if (!isCount(value)) {
+      problems.push(where + " is missing or not a non-negative integer");
+    }
+  }
+
+  function checkStrings(doc, fields, problems) {
+    fields.forEach(function (field) {
+      if (typeof doc[field] !== "string") {
+        problems.push(field + " is not a string");
       }
     });
   }
@@ -155,11 +171,14 @@
   function validateDocument(kind, doc) {
     var problems = [];
     if (kind === "run") {
+      checkStrings(doc, ["run_id", "created_at", "input_hash", "rulepack_hash", "tool_version"], problems);
+      if (!Number.isInteger(doc.rulepack_version)) {
+        problems.push("rulepack_version is not an integer");
+      }
       checkFindingList(doc.findings, "findings", problems);
     } else if (kind === "eval") {
-      if (typeof doc.clean_vouchers !== "number") {
-        problems.push("clean_vouchers is not a number");
-      }
+      checkStrings(doc, ["run_id"], problems);
+      checkCount(doc.clean_vouchers, "clean_vouchers", problems);
       if (!isPlainObject(doc.per_code)) {
         problems.push("per_code is not an object");
       } else {
@@ -169,6 +188,7 @@
       }
       checkMetrics(doc.overall, "overall", problems);
     } else if (kind === "diff") {
+      checkStrings(doc, ["run_a", "run_b"], problems);
       ["input_changed", "rulepack_changed"].forEach(function (field) {
         if (typeof doc[field] !== "boolean") {
           problems.push(field + " is not a boolean");
@@ -273,7 +293,7 @@
 
   /** Sorted distinct values of one string field across findings. */
   function distinctValues(findings, field) {
-    var seen = {};
+    var seen = Object.create(null);
     findings.forEach(function (f) {
       seen[f[field]] = true;
     });
@@ -387,9 +407,9 @@
         changes.push({ field: field, before: before[field], after: after[field] });
       }
     });
-    var eb = isPlainObject(before.evidence) ? before.evidence : {};
-    var ea = isPlainObject(after.evidence) ? after.evidence : {};
-    var keys = {};
+    var eb = isPlainObject(before.evidence) ? before.evidence : Object.create(null);
+    var ea = isPlainObject(after.evidence) ? after.evidence : Object.create(null);
+    var keys = Object.create(null);
     Object.keys(eb).forEach(function (k) {
       keys[k] = true;
     });
@@ -426,9 +446,12 @@
     });
   }
 
-  /** Counts of findings per severity, as an object. */
+  /**
+   * Counts of findings per value of `field`, as an object with no prototype
+   * (so values such as "constructor" or "__proto__" are ordinary keys).
+   */
   function countBy(findings, field) {
-    var counts = {};
+    var counts = Object.create(null);
     findings.forEach(function (f) {
       counts[f[field]] = (counts[f[field]] || 0) + 1;
     });
