@@ -1,10 +1,13 @@
 """Static checks for the local report viewer (viewer/) and its sample files.
 
-These tests need only Python. If Node.js is on PATH, the JS unit tests in
-tests/viewer_app.test.js are also run; otherwise that one test is skipped.
+These tests need only Python, except the last one, which runs the Node.js
+test suites for viewer/app.js (unit tests and DOM-level tests). Locally that
+test is skipped when ``node`` is not on PATH; under GitHub Actions it fails
+instead, so CI always executes the JS tests.
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -18,7 +21,8 @@ _ROOT = Path(__file__).resolve().parent.parent
 _VIEWER = _ROOT / "viewer"
 _SAMPLE = _VIEWER / "sample"
 
-_KIND_KEYS: dict[str, list[str]] = {
+# The top-level keys, in order, that each `ledgerlint ... --json` command writes.
+_CONTRACT_KEYS: dict[str, list[str]] = {
     "run": [
         "run_id",
         "created_at",
@@ -95,13 +99,6 @@ def _by_id(page: _Collector) -> dict[str, tuple[str, dict[str, str]]]:
 
 def _load(name: str) -> Any:
     return json.loads((_SAMPLE / name).read_text(encoding="utf-8"))
-
-
-def _kind(doc: Any) -> str | None:
-    if not isinstance(doc, dict):
-        return None
-    matches = [k for k, keys in _KIND_KEYS.items() if all(key in doc for key in keys)]
-    return matches[0] if len(matches) == 1 else None
 
 
 def test_page_has_banner_and_local_assets_only() -> None:
@@ -190,8 +187,7 @@ def test_cli_samples_match_contract() -> None:
     """Each CLI-generated sample has exactly the contract's keys, in order."""
     for name, kind in _CLI_SAMPLES.items():
         doc = _load(name)
-        assert _kind(doc) == kind, name
-        assert list(doc) == _KIND_KEYS[kind], name
+        assert list(doc) == _CONTRACT_KEYS[kind], name
         findings: list[Any] = []
         if kind == "run":
             findings = doc["findings"]
@@ -235,38 +231,30 @@ def test_error_and_untrusted_samples() -> None:
     """Broken, wrong-shape and markup-bearing samples are present and as described."""
     with pytest.raises(json.JSONDecodeError):
         _load("broken.json")
-    assert _kind(_load("not_ledgerlint.json")) is None
+    assert isinstance(_load("not_ledgerlint.json"), dict)
     doc = _load("run_untrusted_text.json")
-    assert _kind(doc) == "run"
+    assert list(doc) == _CONTRACT_KEYS["run"]
     raw = json.dumps(doc)
     assert "<script>" in raw and "&" in raw and "<img" in raw
 
 
-def test_detect_kind_rejects_ambiguous_documents() -> None:
-    """A document with two kinds' keys is rejected, both here and in app.js.
-
-    Python cannot execute app.js, so without Node this checks that
-    ``detectKind`` in app.js accepts only an exactly-one match; the behaviour
-    itself is exercised by the Node suite (run by the next test when Node is
-    on PATH).
-    """
-    run, ev = _load("run.json"), _load("eval.json")
-    assert _kind({**run, **ev}) is None
-    assert _kind({**run, **_load("diff.json")}) is None
-    js = (_VIEWER / "app.js").read_text(encoding="utf-8")
-    body = re.search(r"function detectKind\(doc\) \{(.*?)\n  \}\n", js, re.DOTALL)
-    assert body is not None
-    assert "return matches.length === 1 ? matches[0] : null;" in body.group(1)
-    assert ">= 1" not in body.group(1) and "matches[0] :" in body.group(1)
+_JS_SUITES = ["viewer_app.test.js", "viewer_dom.test.js"]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not installed")
-def test_js_unit_tests_pass_under_node() -> None:
-    """Run the Node unit tests for viewer/app.js when Node is available."""
+def test_js_suites_pass_under_node() -> None:
+    """Run the Node test suites for viewer/app.js (required under CI)."""
     node = shutil.which("node")
-    assert node is not None
+    if node is None:
+        if os.environ.get("GITHUB_ACTIONS"):
+            pytest.fail("Node.js is required in CI to run the viewer's JS tests")
+        pytest.skip("Node.js is not installed")
     result = subprocess.run(
-        [node, "--test", str(_ROOT / "tests" / "viewer_app.test.js")],
+        [
+            node,
+            "--test",
+            "--test-reporter=tap",
+            *(str(_ROOT / "tests" / name) for name in _JS_SUITES),
+        ],
         cwd=_ROOT,
         capture_output=True,
         text=True,
@@ -276,3 +264,6 @@ def test_js_unit_tests_pass_under_node() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    passed = re.search(r"^# pass (\d+)$", result.stdout, re.MULTILINE)
+    assert passed is not None and int(passed.group(1)) >= 30, result.stdout
+    assert re.search(r"^# fail 0$", result.stdout, re.MULTILINE), result.stdout

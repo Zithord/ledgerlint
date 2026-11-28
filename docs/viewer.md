@@ -6,7 +6,7 @@
 
 ## Opening it
 
-1. Open `viewer/index.html` in a current Chrome, Edge, or Firefox. Double-clicking the file is enough because the viewer works from a `file://` URL.
+1. Open `viewer/index.html` in a current Chrome or Edge. Double-clicking the file is enough because the viewer works from a `file://` URL. It uses only standard web APIs, so Firefox should work as well, but it has not been verified there.
 2. Load one or more JSON files by either method:
    - Click **Choose JSON files** and pick files. You can select several at once.
    - Drag files from your file manager and drop them anywhere on the page.
@@ -129,5 +129,9 @@ For a larger stress file, raise `--n`. For example, `--n 25000 --error-rate 0.25
 
 ## Tests
 
-- `python -m pytest tests/test_viewer.py` checks the page structure, the banner, labelled controls, and semantic tables. It also checks that `app.js` has no network or HTML-parsing calls, that the samples match the contract, and that the large sample has at least 5,000 findings and is under 2 MB. Only Python is needed. If `node` is on PATH, it also runs the JS unit tests; otherwise that test is skipped.
-- `node --test tests/viewer_app.test.js`, run from the repository root, unit-tests detection, validation, error messages, filtering, pagination, n/a formatting and bars, and before/after change extraction.
+The viewer has no build step and no JavaScript dependencies; the tests need only Node.js (version 20 or later), with nothing to install.
+
+- `node --test tests/viewer_app.test.js tests/viewer_dom.test.js`, run from the repository root, runs both JS suites:
+  - `viewer_app.test.js` unit-tests detection (including documents that match two kinds), validation of the top-level fields and of each finding and metric, error messages, filtering, pagination, n/a formatting and bars, before/after change extraction, and values such as `constructor` or `__proto__`.
+  - `viewer_dom.test.js` loads the real `index.html` into a small in-process DOM (`tests/viewer_dom_shim.js`), starts the viewer, and loads the samples through the file input and by drop. It checks every view, the filters, paging, the evaluation table and chart (including n/a), the four diff sections, the evidence panel (open, Close, Esc, focus), on-page errors, and that untrusted text appears literally. The shim refuses `innerHTML` and similar APIs, so any use of them fails the tests.
+- `python -m pytest tests/test_viewer.py` checks the page structure, the banner, labelled controls, and semantic tables. It also checks that `app.js` has no network or HTML-parsing calls, that the samples have the contract's keys, and that the large sample has at least 5,000 findings and is under 2 MB. Its last test runs both JS suites with Node. Locally that test is skipped if `node` is not on PATH; when `GITHUB_ACTIONS` is set (as in CI) it fails instead.
