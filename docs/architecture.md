@@ -29,8 +29,8 @@ saves a SHA-256 hash of the parsed vouchers, a SHA-256 hash of the effective
 pack, the pack configuration, and tool/run metadata. Voucher and posting
 order matter to the input hash; JSON whitespace and labels do not. Run IDs
 and timestamps are new for each run. Keep the original vouchers and labels
-outside the store to reproduce the evaluation. The store has no
-`step_outputs` table and does not save the original voucher batch.
+outside the store to reproduce the evaluation. The store keeps two tables,
+`runs` and `findings`, and does not save the original voucher batch.
 
 `eval` checks the voucher hash before scoring. `diff` matches findings by
 `(voucher_id, rule_id, error_code)`, not the score's two-field key. It reports
